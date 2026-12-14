@@ -25,8 +25,10 @@
   `runtime.py` (MCP instance, client handle, read-only gate, coded errors),
   `client.py` (typed `Client` protocol + boto3 factory + `ClientHandle`),
   and `helpers/buckets.py` / `helpers/objects.py` (`do_*` helpers + tool
-  wrappers). Read tools register at import; writes register only via the
-  single once-guarded `helpers.register_writes()`.
+  wrappers), plus `results.py` (TypedDict envelopes), `schema.py`
+  (Annotated aliases incl. `Confirm`), and `_version.py` (single version
+  source for MCPServer metadata). Read tools register at import; writes
+  register only via the single once-guarded `helpers.register_writes()`.
 - Entrypoint chain: `python -m s3_mcp` -> `__main__.py` -> `main()` builds ONE
   boto3 client from env, injects it via `runtime.set_client(client, region)`,
   registers writes unless read-only, then `mcp.run(transport="stdio")`.
@@ -41,8 +43,11 @@
   has a parameter literally named `base64`.
 - **Correlation IDs**: Each tool call gets a 12-char hex correlation ID
   (`uuid.uuid4().hex[:12]`) for request tracing. Included in structured logs.
-- **Read-only mode**: Controlled by `S3_READ_ONLY` env var. When enabled,
-  write tools are not registered at all (hidden from MCP clients).
+- **Read-only mode**: Controlled by `S3_READ_ONLY` env var (default
+  `false` per decision D3 — writes default-on, guarded by annotations +
+  `confirm=true` on deletes; do not flip the default like the siblings).
+  When enabled, write tools are not registered at all (hidden from MCP
+  clients). `S3_MAX_GET_BYTES` (default 5 MiB) caps `get_object` bodies.
 - **Structured logging**: Logs include `correlation_id`, tool name, and
   sanitized arguments (secrets redacted). Output goes to stderr for stdio transport.
 
@@ -54,19 +59,23 @@
   `server_info`); the JSON wire stays camelCase via aliases. When inspecting
   annotations use `model_dump(by_alias=True)` (Python attr is
   `read_only_hint`, wire key is `readOnlyHint`).
-- A dict return from a tool reaches test clients as
-  `structured_content == {"result": ...}`.
+- Tools return `results.py` TypedDicts, which the SDK publishes as a real
+  `outputSchema` and reaches test clients directly as structured content.
+  A bare `dict` return would instead arrive wrapped as
+  `structured_content == {"result": ...}` with a wrapper-only schema.
 - Plain dicts are accepted for `@mcp.tool(annotations={...})`;
   `ToolAnnotations` from `mcp_types` also works.
 - Errors: helpers are wrapped in `@s3_errors` (in `runtime.py`), which converts
   ClientError/BotoCoreError/OSError/ValueError into coded `S3McpError`
   (`ToolError` subclass with `.code`: NOT_FOUND/FORBIDDEN/AUTH_FAILED/
   CONFLICT/S3_ERROR/UPSTREAM_ERROR/INVALID_INPUT/READ_ONLY/CONFIG_ERROR/
-  INTERNAL_ERROR). Raise `ValueError` inside helpers for validation failures
+  INTERNAL_ERROR/CONFIRMATION_REQUIRED). Raise `ValueError` inside helpers for validation failures
   (presign bounds >604800s, bad base64); it maps to INVALID_INPUT. Settings
   errors at startup still fail fast with `RuntimeError`.
-- Tool annotations use `ToolAnnotations` from `mcp.types` (e.g.,
-  `READ_ONLY = ToolAnnotations(read_only_hint=True)`).
+- Tool annotations use the four-hint `ToolAnnotations` profiles in
+  `runtime.py`: `READ_ONLY` (read, not destructive, idempotent, open
+  world), `WRITE_SAFE`, and `WRITE_DESTRUCTIVE` (deletes, which also
+  require `confirm=true` via `runtime.require_confirm`).
 
 ## Testing rules
 

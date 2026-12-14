@@ -24,6 +24,7 @@ class TestLoadSettings:
             tls_insecure=False,
             ca_bundle=None,
             read_only=False,
+            max_get_bytes=5 * 1024 * 1024,
         )
 
     def test_full_custom(self):
@@ -63,6 +64,19 @@ class TestLoadSettings:
     def test_invalid_bool_raises(self):
         with pytest.raises(RuntimeError, match="S3_TLS_INSECURE"):
             load_settings(base_env(S3_TLS_INSECURE="maybe"))
+
+    def test_max_get_bytes_from_env(self):
+        s = load_settings(base_env(S3_MAX_GET_BYTES="1048576"))
+        assert s.max_get_bytes == 1048576
+
+    def test_max_get_bytes_blank_uses_default(self):
+        s = load_settings(base_env(S3_MAX_GET_BYTES="  "))
+        assert s.max_get_bytes == 5 * 1024 * 1024
+
+    @pytest.mark.parametrize("value", ["abc", "0", "-1"])
+    def test_max_get_bytes_invalid_raises(self, value):
+        with pytest.raises(RuntimeError, match="S3_MAX_GET_BYTES"):
+            load_settings(base_env(S3_MAX_GET_BYTES=value))
 
     def test_missing_access_key_raises(self):
         with pytest.raises(RuntimeError, match="AWS_ACCESS_KEY_ID"):

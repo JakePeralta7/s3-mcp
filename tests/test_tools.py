@@ -23,9 +23,13 @@ from s3_mcp.runtime import S3McpError
 class FakeBody:
     def __init__(self, data: bytes):
         self._data = data
+        self.read_amounts: list[int] = []
 
-    def read(self) -> bytes:
-        return self._data
+    def read(self, amount: int = -1) -> bytes:
+        self.read_amounts.append(amount)
+        if amount is None or amount < 0:
+            return self._data
+        return self._data[:amount]
 
 
 @pytest.fixture
@@ -50,10 +54,23 @@ class TestListBuckets:
             ]
         }
         result = do_list_buckets(client)
-        assert result == [
+        assert result["items"] == [
             {"name": "a", "creation_date": NOW.isoformat()},
             {"name": "b"},
         ]
+        assert result["total_count"] == 2
+        assert result["returned_count"] == 2
+        assert result["has_more"] is False
+        assert result["next_page"] is None
+        assert isinstance(result["query_id"], str) and result["query_id"]
+        assert set(result) == {
+            "items",
+            "total_count",
+            "returned_count",
+            "has_more",
+            "next_page",
+            "query_id",
+        }
 
     def test_client_error_wrapped_coded(self, client):
         client.list_buckets.side_effect = ClientError(
@@ -71,9 +88,12 @@ class TestListObjects:
         client.list_objects_v2.return_value = {
             "Contents": [{"Key": "dir/a.txt", "Size": 3, "LastModified": NOW, "ETag": '"abc"'}],
             "IsTruncated": True,
+            "NextContinuationToken": "tok-next",
         }
         result = do_list_objects(client, "bucket", prefix="dir/", max_keys=10)
-        assert result["objects"] == [
+        assert result["bucket"] == "bucket"
+        assert result["prefix"] == "dir/"
+        assert result["items"] == [
             {
                 "key": "dir/a.txt",
                 "size": 3,
@@ -81,8 +101,11 @@ class TestListObjects:
                 "etag": '"abc"',
             }
         ]
-        assert result["truncated"] is True
-        assert result["key_count"] == 1
+        assert result["has_more"] is True
+        assert result["next_continuation_token"] == "tok-next"
+        assert result["returned_count"] == 1
+        assert result["total_count"] is None
+        assert isinstance(result["query_id"], str) and result["query_id"]
         kwargs = client.list_objects_v2.call_args.kwargs
         assert kwargs == {"Bucket": "bucket", "Prefix": "dir/", "MaxKeys": 10}
 
@@ -102,6 +125,8 @@ class TestGetObject:
         }
         result = do_get_object(client, "bucket", "key")
         assert result == {
+            "bucket": "bucket",
+            "key": "key",
             "encoding": "utf-8",
             "content_type": "text/plain",
             "size": 6,
@@ -148,8 +173,14 @@ class TestStatObject:
 class TestPresign:
     def test_get(self, client):
         client.generate_presigned_url.return_value = "https://signed"
-        url = do_presign_get(client, "bucket", "key", 60)
-        assert url == "https://signed"
+        result = do_presign_get(client, "bucket", "key", 60)
+        assert result == {
+            "url": "https://signed",
+            "bucket": "bucket",
+            "key": "key",
+            "expires_s": 60,
+            "method": "get_object",
+        }
         args, kwargs = client.generate_presigned_url.call_args
         assert args[0] == "get_object"
         assert kwargs["Params"] == {"Bucket": "bucket", "Key": "key"}
@@ -157,7 +188,10 @@ class TestPresign:
 
     def test_put(self, client):
         client.generate_presigned_url.return_value = "https://signed"
-        do_presign_put(client, "bucket", "key", 30)
+        result = do_presign_put(client, "bucket", "key", 30)
+        assert result["url"] == "https://signed"
+        assert result["method"] == "put_object"
+        assert result["expires_s"] == 30
         assert client.generate_presigned_url.call_args.args[0] == "put_object"
 
     @pytest.mark.parametrize("expires_s", [0, -5, 604801])
@@ -190,12 +224,12 @@ class TestPutObject:
 
 class TestDeleteAndCopy:
     def test_delete_object(self, client):
-        result = do_delete_object(client, "bucket", "key")
+        result = do_delete_object(client, "bucket", "key", confirm=True)
         client.delete_object.assert_called_once_with(Bucket="bucket", Key="key")
         assert result["deleted"] is True
 
     def test_delete_bucket(self, client):
-        result = do_delete_bucket(client, "bucket")
+        result = do_delete_bucket(client, "bucket", confirm=True)
         client.delete_bucket.assert_called_once_with(Bucket="bucket")
         assert result["deleted"] is True
 

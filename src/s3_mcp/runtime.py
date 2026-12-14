@@ -22,16 +22,42 @@ from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 
+from s3_mcp._version import __version__
 from s3_mcp.client import Client, ClientHandle
 
-READ_ONLY = ToolAnnotations(read_only_hint=True)
+_NAME = "s3-mcp"
+DEFAULT_MAX_GET_BYTES = 5 * 1024 * 1024
+
+READ_ONLY = ToolAnnotations(
+    read_only_hint=True,
+    destructive_hint=False,
+    idempotent_hint=True,
+    open_world_hint=True,
+)
+WRITE_SAFE = ToolAnnotations(
+    read_only_hint=False,
+    destructive_hint=False,
+    idempotent_hint=False,
+    open_world_hint=True,
+)
+WRITE_DESTRUCTIVE = ToolAnnotations(
+    read_only_hint=False,
+    destructive_hint=True,
+    idempotent_hint=False,
+    open_world_hint=True,
+)
 
 correlation_id: ContextVar[str | None] = ContextVar("correlation_id", default=None)
 
-# Set in server.main from settings (via register_helpers). Default False
-# preserves s3-mcp semantics: writes are enabled unless S3_READ_ONLY
-# explicitly enables read-only mode. This task does not flip that default.
+# Set in server.main from settings (via register_helpers).
+# D3 (ecosystem unification, user ruling): do NOT flip this default to
+# read-only like the dispatch/forgejo siblings (secure-by-default).
+# S3 writes stay default-on (S3_READ_ONLY unset/false) and are guarded
+# instead: WRITE_SAFE/WRITE_DESTRUCTIVE annotations, confirm=true on
+# deletes, and coded errors. Read-only takes effect only when
+# S3_READ_ONLY=true is set explicitly. This divergence is intentional.
 READ_ONLY_MODE = False
+MAX_GET_BYTES = DEFAULT_MAX_GET_BYTES
 
 logger: structlog.stdlib.BoundLogger = structlog.get_logger(__name__)
 
@@ -49,7 +75,14 @@ def _add_correlation_id(
 
 
 class S3McpError(ToolError):
-    """An anticipated tool failure with a machine-readable code."""
+    """An anticipated tool failure with a machine-readable code.
+
+    Stable code taxonomy (do not rename): NOT_FOUND, FORBIDDEN,
+    AUTH_FAILED, CONFLICT, S3_ERROR (unmapped ClientError codes),
+    UPSTREAM_ERROR, INVALID_INPUT, READ_ONLY, CONFIG_ERROR,
+    INTERNAL_ERROR, plus CONFIRMATION_REQUIRED for destructive tools
+    called without confirm=true.
+    """
 
     def __init__(self, code: str, message: str) -> None:
         self.code = code
@@ -105,6 +138,26 @@ def ensure_writes_allowed() -> None:
         )
 
 
+def require_confirm(confirm: bool, action: str) -> None:
+    """Require an explicit confirmation for a destructive operation."""
+    if not confirm:
+        raise S3McpError(
+            "CONFIRMATION_REQUIRED",
+            f"{action}: pass confirm=true to proceed",
+        )
+
+
+def set_max_get_bytes(value: int) -> None:
+    """Set the hard byte cap on a get_object response body."""
+    global MAX_GET_BYTES
+    MAX_GET_BYTES = value
+
+
+def get_max_get_bytes() -> int:
+    """Return the configured get_object byte cap."""
+    return MAX_GET_BYTES
+
+
 def new_correlation_id() -> str:
     """Generate a new correlation ID for request tracing."""
     return uuid.uuid4().hex[:12]
@@ -120,6 +173,11 @@ def set_correlation_id(cid: str | None = None) -> str:
 def get_correlation_id() -> str | None:
     """Get the current correlation ID."""
     return correlation_id.get()
+
+
+def current_query_id() -> str:
+    """Return the current correlation ID for result envelopes."""
+    return get_correlation_id() or ""
 
 
 def _safe_args(
@@ -213,24 +271,49 @@ def s3_errors(fn: Callable[..., Any]) -> Callable[..., Any]:
     return wrapper
 
 
-mcp = MCPServer("s3-mcp")
+mcp = MCPServer(
+    _NAME,
+    title="S3",
+    description=(
+        "Generic S3-protocol MCP server (stdio) for any S3-compatible "
+        "endpoint: RustFS, MinIO, R2, B2, AWS."
+    ),
+    instructions=(
+        "S3 MCP. Use list_buckets, list_objects (continuation-token "
+        "pagination) and stat_object to discover bucket and key names "
+        "before acting; never invent them. Write tools are registered "
+        "by default (S3_READ_ONLY=false, decision D3) unless "
+        "S3_READ_ONLY=true; destructive delete tools additionally "
+        "require confirm=true. get_object is capped at "
+        "S3_MAX_GET_BYTES; use presign_get for larger objects."
+    ),
+    version=__version__,
+)
 
 __all__ = [
+    "DEFAULT_MAX_GET_BYTES",
+    "MAX_GET_BYTES",
     "READ_ONLY",
     "READ_ONLY_MODE",
+    "WRITE_DESTRUCTIVE",
+    "WRITE_SAFE",
     "S3McpError",
     "_add_correlation_id",
     "correlation_id",
+    "current_query_id",
     "ensure_writes_allowed",
     "get_client",
     "get_correlation_id",
+    "get_max_get_bytes",
     "get_read_only",
     "get_region",
     "logger",
     "mcp",
     "new_correlation_id",
+    "require_confirm",
     "s3_errors",
     "set_client",
     "set_correlation_id",
+    "set_max_get_bytes",
     "set_read_only",
 ]

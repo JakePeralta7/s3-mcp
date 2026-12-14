@@ -11,3 +11,4 @@ Dockerfile
 .dockerignore
 .gitignore
 .gitattributes
+.env

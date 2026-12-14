@@ -14,7 +14,7 @@ import sys
 import uuid
 from collections.abc import Callable, Mapping
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import wraps
 from typing import Any
 
@@ -57,8 +57,8 @@ def _add_correlation_id(
 class Settings:
     endpoint_url: str | None
     region: str
-    access_key_id: str
-    secret_access_key: str
+    access_key_id: str = field(repr=False)
+    secret_access_key: str = field(repr=False)
     path_style: bool
     tls_insecure: bool
     ca_bundle: str | None

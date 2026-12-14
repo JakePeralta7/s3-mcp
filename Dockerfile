@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 
-FROM python:3.15-slim-trixie AS builder
+FROM python:3.15-slim-trixie@sha256:b70a7fb3e60ceaf202ec9643be7d05cfddd334840ec58c54cda64242d743e41d AS builder
 WORKDIR /app
 
 # Install uv (pinned by SHA256 for reproducibility)
@@ -17,13 +17,13 @@ RUN --mount=type=cache,target=/root/.cache/uv \
     uv pip install --no-deps --target=/install .
 
 
-FROM python:3.15-slim-trixie
+FROM python:3.15-slim-trixie@sha256:b70a7fb3e60ceaf202ec9643be7d05cfddd334840ec58c54cda64242d743e41d
 LABEL org.opencontainers.image.title="s3-mcp" \
       org.opencontainers.image.description="Generic S3-protocol MCP server (stdio) for any S3-compatible endpoint." \
       org.opencontainers.image.licenses="MIT" \
       org.opencontainers.image.source="https://github.com/JakePeralta7/s3-mcp"
 RUN groupadd --system app && useradd --system --gid app --home-dir /nonexistent app
-COPY --from=builder /install/ /usr/local/lib/python3.12/site-packages/
+COPY --from=builder /install/ /usr/local/lib/python3.15/site-packages/
 ENV PYTHONUNBUFFERED=1
 USER app
 ENTRYPOINT ["python", "-m", "s3_mcp"]

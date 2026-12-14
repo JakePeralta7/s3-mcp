@@ -20,17 +20,23 @@
 
 ## Layout / architecture
 
-- The whole server is one module, `src/s3_mcp/server.py`. Keep it that way:
-  env parsing (`load_settings`) -> boto3 client factory (`create_client`) ->
-  plain `do_*` helpers -> 11 `@mcp.tool` registrations -> `main()`.
+- Layout mirrors the forgejo-mcp template seams: `src/s3_mcp/server.py`
+  (settings/`load_settings`, `register_helpers`, `main()` only),
+  `runtime.py` (MCP instance, client handle, read-only gate, coded errors),
+  `client.py` (typed `Client` protocol + boto3 factory + `ClientHandle`),
+  and `helpers/buckets.py` / `helpers/objects.py` (`do_*` helpers + tool
+  wrappers). Read tools register at import; writes register only via the
+  single once-guarded `helpers.register_writes()`.
 - Entrypoint chain: `python -m s3_mcp` -> `__main__.py` -> `main()` builds ONE
-  boto3 client from env, then `mcp.run(transport="stdio")`.
+  boto3 client from env, injects it via `runtime.set_client(client, region)`,
+  registers writes unless read-only, then `mcp.run(transport="stdio")`.
 - Tools are thin wrappers over `do_*` helpers that take the client as first
   arg. New tools must follow this split; tests call helpers directly with a
   MagicMock client and never go through async MCP machinery.
-- The client/region live in module globals (`_client`, `_region`), set by
-  `main()` or injected in tests via `server.set_client(client, region)`.
-  Never build clients at import time.
+- The client/region live in the `ClientHandle` injected into `runtime`
+  (`runtime.set_client(client, region)`); region originates in `Settings`.
+  Never build clients at import time, and there is no lazy env auto-create:
+  an unwired `get_client()` raises coded `CONFIG_ERROR`.
 - The stdlib module is imported as `import base64 as b64` because `put_object`
   has a parameter literally named `base64`.
 - **Correlation IDs**: Each tool call gets a 12-char hex correlation ID
@@ -52,17 +58,22 @@
   `structured_content == {"result": ...}`.
 - Plain dicts are accepted for `@mcp.tool(annotations={...})`;
   `ToolAnnotations` from `mcp_types` also works.
-- Errors: helpers are wrapped in `@s3_errors`, which converts
-  ClientError/BotoCoreError/OSError/ValueError into `RuntimeError(short
-  message)` (MCP turns that into an isError result). Raise `ValueError`
-  inside helpers for validation failures (presign bounds >604800s, bad base64).
+- Errors: helpers are wrapped in `@s3_errors` (in `runtime.py`), which converts
+  ClientError/BotoCoreError/OSError/ValueError into coded `S3McpError`
+  (`ToolError` subclass with `.code`: NOT_FOUND/FORBIDDEN/AUTH_FAILED/
+  CONFLICT/S3_ERROR/UPSTREAM_ERROR/INVALID_INPUT/READ_ONLY/CONFIG_ERROR/
+  INTERNAL_ERROR). Raise `ValueError` inside helpers for validation failures
+  (presign bounds >604800s, bad base64); it maps to INVALID_INPUT. Settings
+  errors at startup still fail fast with `RuntimeError`.
 - Tool annotations use `ToolAnnotations` from `mcp.types` (e.g.,
   `READ_ONLY = ToolAnnotations(read_only_hint=True)`).
 
 ## Testing rules
 
 - Unit tests must not touch the network — mock the client. Fixtures live in
-  the test files (no conftest.py): `test_tools.py` uses `server.set_client`.
+  the test files (no conftest.py): `test_tools.py` uses `runtime.set_client`.
+  Registration-gate tests spawn a fresh interpreter (the MCP registry is a
+  process-global singleton; writes can be added but never removed).
 - Live checks against a real endpoint are manual only: spawn
   `docker run -i --rm s3-mcp:dev` via `mcp.client.stdio.StdioServerParameters`
   with `-e VAR=...` args. Never hardcode credentials; pass them through env.

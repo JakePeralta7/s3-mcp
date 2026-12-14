@@ -1,8 +1,9 @@
 from typing import Any
 from unittest.mock import MagicMock
 
-import s3_mcp.server as server
-from s3_mcp.server import Settings, create_client
+import s3_mcp.client as client_module
+from s3_mcp.client import ClientHandle, create_client
+from s3_mcp.server import Settings
 
 
 def make_settings(**overrides: Any) -> Settings:
@@ -21,7 +22,7 @@ def make_settings(**overrides: Any) -> Settings:
 
 def patch_boto3(monkeypatch):
     fake = MagicMock()
-    monkeypatch.setattr(server.boto3, "client", fake)
+    monkeypatch.setattr(client_module.boto3, "client", fake)
     return fake
 
 
@@ -56,3 +57,14 @@ class TestCreateClient:
         fake = patch_boto3(monkeypatch)
         create_client(make_settings(ca_bundle="/etc/ssl/certs/ca-bundle.pem"))
         assert fake.call_args.kwargs["verify"] == "/etc/ssl/certs/ca-bundle.pem"
+
+
+class TestClientHandle:
+    def test_handle_pairs_client_and_region(self):
+        fake = MagicMock()
+        handle = ClientHandle(client=fake, region="eu-west-1")
+        assert handle.client is fake
+        assert handle.region == "eu-west-1"
+
+    def test_handle_region_defaults_us_east_1(self):
+        assert ClientHandle(client=MagicMock()).region == "us-east-1"

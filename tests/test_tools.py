@@ -5,20 +5,19 @@ from unittest.mock import MagicMock
 import pytest
 from botocore.exceptions import ClientError
 
-import s3_mcp.server as server
-from s3_mcp.server import (
+from s3_mcp import runtime
+from s3_mcp.helpers.buckets import do_create_bucket, do_delete_bucket, do_list_buckets
+from s3_mcp.helpers.objects import (
     do_copy_object,
-    do_create_bucket,
-    do_delete_bucket,
     do_delete_object,
     do_get_object,
-    do_list_buckets,
     do_list_objects,
     do_presign_get,
     do_presign_put,
     do_put_object,
     do_stat_object,
 )
+from s3_mcp.runtime import S3McpError
 
 
 class FakeBody:
@@ -32,9 +31,11 @@ class FakeBody:
 @pytest.fixture
 def client():
     c = MagicMock()
-    server.set_client(c, region="eu-west-1")
+    runtime.set_client(c, region="eu-west-1")
+    runtime.set_read_only(False)
     yield c
-    server.set_client(None)
+    runtime.set_client(None)
+    runtime.set_read_only(False)
 
 
 NOW = datetime(2026, 8, 21, tzinfo=UTC)
@@ -54,12 +55,15 @@ class TestListBuckets:
             {"name": "b"},
         ]
 
-    def test_client_error_wrapped(self, client):
+    def test_client_error_wrapped_coded(self, client):
         client.list_buckets.side_effect = ClientError(
             {"Error": {"Code": "AccessDenied", "Message": "nope"}}, "ListBuckets"
         )
-        with pytest.raises(RuntimeError, match="AccessDenied: nope"):
+        with pytest.raises(S3McpError) as exc_info:
             do_list_buckets(client)
+        assert exc_info.value.code == "FORBIDDEN"
+        assert "AccessDenied: nope" in str(exc_info.value)
+        assert isinstance(exc_info.value.__cause__, ClientError)
 
 
 class TestListObjects:
@@ -157,9 +161,11 @@ class TestPresign:
         assert client.generate_presigned_url.call_args.args[0] == "put_object"
 
     @pytest.mark.parametrize("expires_s", [0, -5, 604801])
-    def test_out_of_range_raises(self, client, expires_s):
-        with pytest.raises(RuntimeError, match="expires_s"):
+    def test_out_of_range_raises_coded(self, client, expires_s):
+        with pytest.raises(S3McpError) as exc_info:
             do_presign_get(client, "bucket", "key", expires_s)
+        assert exc_info.value.code == "INVALID_INPUT"
+        assert "expires_s" in str(exc_info.value)
 
 
 class TestPutObject:
@@ -176,9 +182,10 @@ class TestPutObject:
         assert client.put_object.call_args.kwargs["Body"] == raw
         assert result["size"] == 3
 
-    def test_invalid_base64_raises_runtime_error(self, client):
-        with pytest.raises(RuntimeError):
+    def test_invalid_base64_raises_coded(self, client):
+        with pytest.raises(S3McpError) as exc_info:
             do_put_object(client, "bucket", "key", "!!!not-b64!!!", base64=True)
+        assert exc_info.value.code == "INVALID_INPUT"
 
 
 class TestDeleteAndCopy:
@@ -214,22 +221,42 @@ class TestCreateBucket:
 
 
 class TestErrorWrapping:
-    def test_boto_core_error_wrapped(self, client):
+    def test_boto_core_error_wrapped_coded(self, client):
         from botocore.exceptions import EndpointConnectionError
 
         client.list_objects_v2.side_effect = EndpointConnectionError(endpoint_url="http://x")
-        with pytest.raises(RuntimeError):
+        with pytest.raises(S3McpError) as exc_info:
             do_list_objects(client, "bucket")
+        assert exc_info.value.code == "UPSTREAM_ERROR"
 
-    def test_os_error_wrapped(self, client):
+    def test_os_error_wrapped_coded(self, client):
         client.list_buckets.side_effect = OSError("connection reset")
-        with pytest.raises(RuntimeError, match="connection reset"):
+        with pytest.raises(S3McpError) as exc_info:
             do_list_buckets(client)
+        assert exc_info.value.code == "UPSTREAM_ERROR"
+        assert "connection reset" in str(exc_info.value)
 
-    def test_runtime_error_not_double_wrapped_message_kept(self, client):
+    def test_client_error_cause_not_double_wrapped(self, client):
         client.list_buckets.side_effect = ClientError(
             {"Error": {"Code": "404", "Message": "Not Found"}}, "ListBuckets"
         )
-        with pytest.raises(RuntimeError) as exc_info:
+        with pytest.raises(S3McpError) as exc_info:
             do_list_buckets(client)
-        assert not isinstance(exc_info.value.__cause__, RuntimeError)
+        assert exc_info.value.code == "NOT_FOUND"
+        assert isinstance(exc_info.value.__cause__, ClientError)
+        assert not isinstance(exc_info.value.__cause__, S3McpError)
+
+    def test_write_blocked_in_read_only_mode(self, client):
+        runtime.set_read_only(True)
+        try:
+            with pytest.raises(S3McpError) as exc_info:
+                do_put_object(client, "bucket", "key", "data")
+            assert exc_info.value.code == "READ_ONLY"
+        finally:
+            runtime.set_read_only(False)
+
+    def test_unwired_client_fails_loudly(self, client):
+        runtime.set_client(None)
+        with pytest.raises(S3McpError) as exc_info:
+            runtime.get_client()
+        assert exc_info.value.code == "CONFIG_ERROR"

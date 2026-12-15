@@ -1,5 +1,9 @@
 # AGENTS.md
 
+## Purpose
+
+A generic MCP server (stdio) for any S3-compatible endpoint (RustFS, MinIO, Cloudflare R2, Backblaze B2, AWS S3): buckets, objects and presigned URLs via boto3. See `README.md`.
+
 ## Commands
 
 - Install deps: `uv sync --group dev` (creates `.venv`; Python >= 3.12)

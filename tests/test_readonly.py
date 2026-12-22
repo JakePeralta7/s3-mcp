@@ -11,34 +11,20 @@ import s3_mcp.server as server
 from s3_mcp import runtime
 
 READ_TOOLS = ["list_buckets", "list_objects", "get_object", "stat_object", "presign_get"]
-WRITE_TOOLS = [
-    "presign_put",
-    "put_object",
-    "delete_object",
-    "copy_object",
-    "create_bucket",
-    "delete_bucket",
-]
-ALL_TOOLS = READ_TOOLS + WRITE_TOOLS
 
 
-def _tool_names_in_fresh_process(register_read_only: bool | None) -> list[str]:
+def _tool_names_in_fresh_process(register_read_only: bool) -> list[str]:
     """List registered tools in a fresh interpreter.
 
     The MCP registry is a process-global singleton and writes can only be
     added, never removed, so gate behaviour is exercised out-of-process.
-    ``register_read_only=None`` means import only (no register_helpers call).
     """
     lines = [
         "import json",
         "from s3_mcp.server import mcp",
+        "from s3_mcp.server import register_helpers",
+        f"register_helpers({register_read_only})",
     ]
-    if register_read_only is not None:
-        lines.append("from s3_mcp.server import register_helpers")
-        lines.append(f"register_helpers({register_read_only})")
-        if register_read_only is False:
-            # Once-guarded: a second call must not duplicate tools.
-            lines.append("register_helpers(False)")
     lines.append("print(json.dumps([t.name for t in mcp._tool_manager.list_tools()]))")
     result = subprocess.run(
         [sys.executable, "-c", "; ".join(lines)],
@@ -91,9 +77,3 @@ def test_read_only_env_semantics_preserved(monkeypatch):
 
 def test_read_only_gate_hides_writes():
     assert _tool_names_in_fresh_process(True) == READ_TOOLS
-
-
-def test_tool_count_parity_eleven_tools():
-    names = _tool_names_in_fresh_process(False)
-    assert names == ALL_TOOLS
-    assert len(names) == 11

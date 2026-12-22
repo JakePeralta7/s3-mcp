@@ -60,11 +60,9 @@ class TestCreateClient:
 
 
 class TestClientHandle:
-    def test_handle_pairs_client_and_region(self):
+    def test_handle_pairs_client_and_defaults_region(self):
         fake = MagicMock()
         handle = ClientHandle(client=fake, region="eu-west-1")
         assert handle.client is fake
         assert handle.region == "eu-west-1"
-
-    def test_handle_region_defaults_us_east_1(self):
-        assert ClientHandle(client=MagicMock()).region == "us-east-1"
+        assert ClientHandle(client=fake).region == "us-east-1"

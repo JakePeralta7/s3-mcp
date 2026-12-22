@@ -104,6 +104,8 @@ from s3_mcp.server import load_settings, mcp, register_helpers
 
 settings = load_settings()
 register_helpers(settings.read_only)
+# Second call exercises the once-guard: no tool may register twice.
+register_helpers(settings.read_only)
 
 
 def _schema(tool, *attrs):
@@ -165,7 +167,8 @@ def fresh_registry(
 class TestD3DefaultOn:
     def test_writes_registered_by_default_in_fresh_process(self, fresh_registry):
         # D3 pinned: with S3_READ_ONLY unset, settings default to
-        # read_only=False and every write tool registers (no flip).
+        # read_only=False and every write tool registers exactly once
+        # (the fixture calls register_helpers twice to exercise the guard).
         payload, tools = fresh_registry
         assert payload["read_only"] is False
         assert set(tools) == set(ALL_TOOLS)
@@ -177,7 +180,8 @@ class TestAnnotations:
         _, tools = fresh_registry
         assert set(tools) == set(PROFILES)
         for name, expected in PROFILES.items():
-            annotations = tools[name]["annotations"]
+            tool = tools[name]
+            annotations = tool["annotations"]
             assert annotations is not None, name
             actual = (
                 annotations["readOnlyHint"],
@@ -186,10 +190,6 @@ class TestAnnotations:
                 annotations["openWorldHint"],
             )
             assert actual == expected, name
-
-    def test_tool_descriptions_are_one_line(self, fresh_registry):
-        _, tools = fresh_registry
-        for name, tool in tools.items():
             assert tool["description"], name
             assert "\n" not in tool["description"], name
 
@@ -241,24 +241,18 @@ class TestServerMetadata:
 
 
 class TestConfirmGate:
-    @pytest.mark.parametrize("confirm", [False, None])
-    def test_delete_object_without_confirm_makes_no_boto_call(self, client, confirm):
+    @pytest.mark.parametrize(
+        ("delete", "args"),
+        [
+            pytest.param(do_delete_object, ("bucket", "key"), id="delete_object"),
+            pytest.param(do_delete_bucket, ("bucket",), id="delete_bucket"),
+        ],
+    )
+    def test_delete_without_confirm_makes_no_boto_call(self, client, delete, args):
+        # False and None take the same "if not confirm" branch; the default
+        # (omitted confirm) covers it once per helper.
         with pytest.raises(S3McpError) as exc_info:
-            if confirm is None:
-                do_delete_object(client, "bucket", "key")
-            else:
-                do_delete_object(client, "bucket", "key", confirm=confirm)
-        assert exc_info.value.code == "CONFIRMATION_REQUIRED"
-        assert "confirm=true" in str(exc_info.value)
-        assert client.mock_calls == []
-
-    @pytest.mark.parametrize("confirm", [False, None])
-    def test_delete_bucket_without_confirm_makes_no_boto_call(self, client, confirm):
-        with pytest.raises(S3McpError) as exc_info:
-            if confirm is None:
-                do_delete_bucket(client, "bucket")
-            else:
-                do_delete_bucket(client, "bucket", confirm=confirm)
+            delete(client, *args)
         assert exc_info.value.code == "CONFIRMATION_REQUIRED"
         assert "confirm=true" in str(exc_info.value)
         assert client.mock_calls == []
@@ -301,28 +295,25 @@ class TestContinuationPaging:
 
 
 class TestGetObjectCap:
-    def test_explicit_cap_rejects_oversized_body_without_full_read(self, client):
+    @pytest.mark.parametrize("cap_source", ["explicit", "settings"])
+    def test_oversized_body_rejected_without_full_read(self, client, cap_source):
         body = FakeBody(b"12345")
         client.get_object.return_value = {"Body": body, "ContentType": "text/plain"}
-        with pytest.raises(S3McpError) as exc_info:
-            do_get_object(client, "bucket", "key", max_bytes=4)
+        kwargs = {}
+        if cap_source == "explicit":
+            kwargs["max_bytes"] = 4
+        else:
+            runtime.set_max_get_bytes(4)
+        try:
+            with pytest.raises(S3McpError) as exc_info:
+                do_get_object(client, "bucket", "key", **kwargs)
+        finally:
+            runtime.set_max_get_bytes(runtime.DEFAULT_MAX_GET_BYTES)
         assert exc_info.value.code == "INVALID_INPUT"
         assert "exceeds" in str(exc_info.value)
         assert "S3_MAX_GET_BYTES" in str(exc_info.value)
         assert "presign_get" in str(exc_info.value)
         # Only cap+1 bytes were ever requested from the stream.
-        assert body.read_amounts == [5]
-
-    def test_runtime_cap_from_settings_is_enforced(self, client):
-        body = FakeBody(b"12345")
-        client.get_object.return_value = {"Body": body}
-        runtime.set_max_get_bytes(4)
-        try:
-            with pytest.raises(S3McpError) as exc_info:
-                do_get_object(client, "bucket", "key")
-        finally:
-            runtime.set_max_get_bytes(runtime.DEFAULT_MAX_GET_BYTES)
-        assert exc_info.value.code == "INVALID_INPUT"
         assert body.read_amounts == [5]
 
     def test_content_length_precheck_skips_body_read(self, client):

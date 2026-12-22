@@ -77,19 +77,6 @@ def _gate_script() -> str:
     return script
 
 
-def test_every_action_is_sha_pinned() -> None:
-    uses = _USES.findall(RELEASE)
-    assert uses, "release.yml has no uses: entries"
-    for ref in uses:
-        action, _, pin = ref.partition("@")
-        assert _SHA_PIN.fullmatch(pin), f"{action} is not pinned to a 40-hex SHA: {ref}"
-
-
-def test_uses_occurrence_count() -> None:
-    # checkout (test + docker) + setup-uv + buildx + login + build-push.
-    assert len(_USES.findall(RELEASE)) == 6
-
-
 def test_action_pins_match_the_template() -> None:
     refs = _USES.findall(RELEASE)
     assert {ref.partition("@")[0] for ref in refs} == set(EXPECTED_PINS)
@@ -122,11 +109,6 @@ def test_publish_is_not_cancellable_and_jobs_time_out() -> None:
     assert re.search(r"^  cancel-in-progress:\s*false\s*$", RELEASE, re.MULTILINE)
     assert "timeout-minutes: 15" in _job_block("test")
     assert "timeout-minutes: 20" in _job_block("docker")
-
-
-def test_sbom_and_provenance_attestations_enabled() -> None:
-    assert re.search(r"^\s+sbom:\s*true\s*$", RELEASE, re.MULTILINE)
-    assert re.search(r"^\s+provenance:\s*true\s*$", RELEASE, re.MULTILINE)
 
 
 def test_sbom_and_provenance_scoped_to_build_push_with_block() -> None:

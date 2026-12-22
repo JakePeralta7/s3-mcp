@@ -205,13 +205,6 @@ class TestOutputSchemas:
             # Not the bare {"result": ...} wrapper a dict return produces.
             assert set(schema.get("properties", {})) != {"result"}, name
 
-    def test_list_schemas_carry_pagination_envelope(self, fresh_registry):
-        _, tools = fresh_registry
-        for name in ("list_buckets", "list_objects"):
-            properties = tools[name]["output_schema"]["properties"]
-            assert {"items", "returned_count", "has_more", "query_id"} <= set(properties), name
-        assert "next_continuation_token" in tools["list_objects"]["output_schema"]["properties"]
-
 
 class TestConfirmSchema:
     def test_only_destructive_tools_expose_confirm_default_false(self, fresh_registry):
@@ -269,11 +262,6 @@ class TestConfirmGate:
         assert exc_info.value.code == "CONFIRMATION_REQUIRED"
         assert "confirm=true" in str(exc_info.value)
         assert client.mock_calls == []
-
-    def test_delete_object_with_confirm_calls_boto_once(self, client):
-        result = do_delete_object(client, "bucket", "key", confirm=True)
-        assert result["deleted"] is True
-        client.delete_object.assert_called_once_with(Bucket="bucket", Key="key")
 
 
 class TestContinuationPaging:

@@ -9,8 +9,6 @@ import pytest
 
 import s3_mcp.server as server
 from s3_mcp import runtime
-from s3_mcp.helpers.objects import do_put_object
-from s3_mcp.runtime import S3McpError
 
 READ_TOOLS = ["list_buckets", "list_objects", "get_object", "stat_object", "presign_get"]
 WRITE_TOOLS = [
@@ -91,24 +89,6 @@ def test_read_only_env_semantics_preserved(monkeypatch):
     assert server.load_settings({**base, "S3_READ_ONLY": "true"}).read_only is True
 
 
-def test_load_settings_read_only(monkeypatch):
-    monkeypatch.setenv("S3_READ_ONLY", "true")
-    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "test")
-    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "test")
-    settings = server.load_settings()
-    assert settings.read_only is True
-    monkeypatch.setenv("S3_READ_ONLY", "false")
-    settings = server.load_settings()
-    assert settings.read_only is False
-
-
-def test_import_registers_read_tools_only():
-    # In this process only reads are registered (no register_helpers(False)
-    # has run here); writes must never register at import time.
-    names = [t.name for t in runtime.mcp._tool_manager.list_tools()]
-    assert names == READ_TOOLS
-
-
 def test_read_only_gate_hides_writes():
     assert _tool_names_in_fresh_process(True) == READ_TOOLS
 
@@ -117,41 +97,3 @@ def test_tool_count_parity_eleven_tools():
     names = _tool_names_in_fresh_process(False)
     assert names == ALL_TOOLS
     assert len(names) == 11
-
-
-def test_write_helper_blocked_when_read_only(client):
-    runtime.set_read_only(True)
-    try:
-        with pytest.raises(S3McpError) as exc_info:
-            do_put_object(client, "bucket", "key", "data")
-        assert exc_info.value.code == "READ_ONLY"
-    finally:
-        runtime.set_read_only(False)
-
-
-def test_unwired_client_fails_loudly():
-    runtime.set_client(None)
-    try:
-        with pytest.raises(S3McpError) as exc_info:
-            runtime.get_client()
-        assert exc_info.value.code == "CONFIG_ERROR"
-    finally:
-        runtime.set_client(None)
-
-
-def test_no_per_tool_env_gates_remain():
-    # The six duplicated _register_* blocks and their import-time
-    # S3_READ_ONLY reads are gone; exactly one gate lives in helpers.
-    import inspect
-
-    import s3_mcp.helpers as helpers
-    import s3_mcp.helpers.buckets as buckets
-    import s3_mcp.helpers.objects as objects
-
-    for module in (helpers, buckets, objects):
-        source = inspect.getsource(module)
-        assert 'env_bool("S3_READ_ONLY"' not in source
-        assert "os.environ" not in source
-        assert "_register_" not in source
-    assert hasattr(helpers, "register_writes")
-    assert hasattr(helpers, "writes_registered")

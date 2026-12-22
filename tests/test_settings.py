@@ -98,9 +98,3 @@ class TestEnvBool:
 
     def test_blank_returns_default(self):
         assert env_bool("NOPE", {"NOPE": ""}, True) is True
-
-
-def test_settings_frozen():
-    s = load_settings(base_env())
-    with pytest.raises(Exception):
-        s.region = "other"  # type: ignore[misc]

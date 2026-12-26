@@ -124,11 +124,6 @@ def set_read_only(value: bool) -> None:
     READ_ONLY_MODE = value
 
 
-def get_read_only() -> bool:
-    """Return whether the process is running read-only."""
-    return READ_ONLY_MODE
-
-
 def ensure_writes_allowed() -> None:
     """Fail closed when a write reaches a read-only process."""
     if READ_ONLY_MODE:
@@ -305,7 +300,6 @@ __all__ = [
     "get_client",
     "get_correlation_id",
     "get_max_get_bytes",
-    "get_read_only",
     "get_region",
     "logger",
     "mcp",

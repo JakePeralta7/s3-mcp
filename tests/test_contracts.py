@@ -100,7 +100,8 @@ def client():
 _FRESH_SCRIPT = """
 import json
 
-from s3_mcp.server import load_settings, mcp, register_helpers
+from s3_mcp.runtime import mcp
+from s3_mcp.server import load_settings, register_helpers
 
 settings = load_settings()
 register_helpers(settings.read_only)

@@ -18,7 +18,7 @@ import structlog
 
 from s3_mcp import runtime
 from s3_mcp._version import __version__
-from s3_mcp.client import Client, create_client
+from s3_mcp.client import create_client
 
 _TRUE = {"1", "true", "yes", "on"}
 _FALSE = {"0", "false", "no", "off"}
@@ -150,62 +150,14 @@ def main() -> None:
 # module, so there is no import cycle.
 from s3_mcp import helpers  # noqa: E402,F401
 
-# Backwards-compatible re-exports for tests and integrations written against
-# the original single-module layout.
-from s3_mcp.client import ClientHandle  # noqa: E402,F401
-from s3_mcp.helpers.buckets import do_create_bucket, do_delete_bucket, do_list_buckets  # noqa: E402,F401
-from s3_mcp.helpers.objects import (  # noqa: E402,F401
-    do_copy_object,
-    do_delete_object,
-    do_get_object,
-    do_list_objects,
-    do_presign_get,
-    do_presign_put,
-    do_put_object,
-    do_stat_object,
-)
-from s3_mcp.runtime import (  # noqa: E402,F401
-    READ_ONLY,
-    WRITE_DESTRUCTIVE,
-    WRITE_SAFE,
-    S3McpError,
-    get_client,
-    mcp,
-    require_confirm,
-    s3_errors,
-    set_client,
-)
-
 __all__ = [
-    "READ_ONLY",
-    "WRITE_DESTRUCTIVE",
-    "WRITE_SAFE",
     "__version__",
-    "Client",
-    "ClientHandle",
-    "S3McpError",
     "Settings",
     "create_client",
-    "do_copy_object",
-    "do_create_bucket",
-    "do_delete_bucket",
-    "do_delete_object",
-    "do_get_object",
-    "do_list_buckets",
-    "do_list_objects",
-    "do_presign_get",
-    "do_presign_put",
-    "do_put_object",
-    "do_stat_object",
     "env_bool",
-    "get_client",
     "load_settings",
     "main",
-    "mcp",
-    "require_confirm",
     "register_helpers",
-    "s3_errors",
-    "set_client",
 ]
 
 if __name__ == "__main__":

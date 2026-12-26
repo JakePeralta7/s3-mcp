@@ -32,9 +32,4 @@ def register_writes() -> None:
     _writes_registered = True
 
 
-def writes_registered() -> bool:
-    """Report whether write tools were registered in this process."""
-    return _writes_registered
-
-
-__all__ = ["register_writes", "writes_registered"]
+__all__ = ["register_writes"]

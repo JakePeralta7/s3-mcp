@@ -21,7 +21,7 @@ def _tool_names_in_fresh_process(register_read_only: bool) -> list[str]:
     """
     lines = [
         "import json",
-        "from s3_mcp.server import mcp",
+        "from s3_mcp.runtime import mcp",
         "from s3_mcp.server import register_helpers",
         f"register_helpers({register_read_only})",
     ]

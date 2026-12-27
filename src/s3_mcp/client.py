@@ -15,7 +15,7 @@ import boto3
 from botocore.config import Config as BotoConfig
 
 if TYPE_CHECKING:
-    from s3_mcp.server import Settings
+    from s3_mcp.settings import Settings
 
 
 class Client(Protocol):

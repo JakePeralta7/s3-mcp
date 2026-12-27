@@ -3,7 +3,7 @@ from unittest.mock import MagicMock
 
 import s3_mcp.client as client_module
 from s3_mcp.client import ClientHandle, create_client
-from s3_mcp.server import Settings
+from s3_mcp.settings import Settings
 
 
 def make_settings(**overrides: Any) -> Settings:

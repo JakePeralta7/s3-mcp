@@ -25,7 +25,8 @@ A generic MCP server (stdio) for any S3-compatible endpoint (RustFS, MinIO, Clou
 ## Layout / architecture
 
 - Layout mirrors the forgejo-mcp template seams: `src/s3_mcp/server.py`
-  (settings/`load_settings`, `register_helpers`, `main()` only),
+  (`register_helpers`, `main()` entrypoint wiring only), `settings.py`
+  (`Settings`, `load_settings`, the only env reader),
   `runtime.py` (MCP instance, client handle, read-only gate, coded errors),
   `client.py` (typed `Client` protocol + boto3 factory + `ClientHandle`),
   and `helpers/buckets.py` / `helpers/objects.py` (`do_*` helpers + tool

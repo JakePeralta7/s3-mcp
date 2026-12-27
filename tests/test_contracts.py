@@ -101,7 +101,8 @@ _FRESH_SCRIPT = """
 import json
 
 from s3_mcp.runtime import mcp
-from s3_mcp.server import load_settings, register_helpers
+from s3_mcp.server import register_helpers
+from s3_mcp.settings import load_settings
 
 settings = load_settings()
 register_helpers(settings.read_only)

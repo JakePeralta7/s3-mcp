@@ -1,6 +1,6 @@
 import pytest
 
-from s3_mcp.server import Settings, env_bool, load_settings
+from s3_mcp.settings import Settings, env_bool, load_settings
 
 
 def base_env(**overrides):

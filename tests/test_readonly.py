@@ -7,7 +7,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-import s3_mcp.server as server
+import s3_mcp.settings as settings
 from s3_mcp import runtime
 
 READ_TOOLS = ["list_buckets", "list_objects", "get_object", "stat_object", "presign_get"]
@@ -49,30 +49,30 @@ def client():
 
 def test_env_bool_true():
     for val in ["true", "TRUE", "1", "yes", "on"]:
-        assert server.env_bool("TEST", {"TEST": val}, False) is True
+        assert settings.env_bool("TEST", {"TEST": val}, False) is True
 
 
 def test_env_bool_false():
     for val in ["false", "FALSE", "0", "no", "off"]:
-        assert server.env_bool("TEST", {"TEST": val}, True) is False
+        assert settings.env_bool("TEST", {"TEST": val}, True) is False
 
 
 def test_env_bool_default():
-    assert server.env_bool("TEST", {}, True) is True
-    assert server.env_bool("TEST", {}, False) is False
+    assert settings.env_bool("TEST", {}, True) is True
+    assert settings.env_bool("TEST", {}, False) is False
 
 
 def test_env_bool_invalid():
     with pytest.raises(RuntimeError, match="Invalid boolean"):
-        server.env_bool("TEST", {"TEST": "maybe"}, False)
+        settings.env_bool("TEST", {"TEST": "maybe"}, False)
 
 
 def test_read_only_env_semantics_preserved(monkeypatch):
     """S3_READ_ONLY unset/false -> writes enabled; true -> read-only. Default NOT flipped."""
     base = {"AWS_ACCESS_KEY_ID": "test", "AWS_SECRET_ACCESS_KEY": "test"}
-    assert server.load_settings(base).read_only is False
-    assert server.load_settings({**base, "S3_READ_ONLY": "false"}).read_only is False
-    assert server.load_settings({**base, "S3_READ_ONLY": "true"}).read_only is True
+    assert settings.load_settings(base).read_only is False
+    assert settings.load_settings({**base, "S3_READ_ONLY": "false"}).read_only is False
+    assert settings.load_settings({**base, "S3_READ_ONLY": "true"}).read_only is True
 
 
 def test_read_only_gate_hides_writes():

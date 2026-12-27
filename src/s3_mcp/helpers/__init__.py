@@ -12,13 +12,9 @@ from __future__ import annotations
 from s3_mcp.helpers import buckets, objects
 
 # Import order above registers reads as list_buckets, list_objects,
-# get_object, stat_object, presign_get (baseline order). _MODULES order
+# get_object, stat_object, presign_get (baseline order). Call order below
 # preserves baseline write order: presign_put, put_object, delete_object,
 # copy_object, create_bucket, delete_bucket.
-_MODULES = (objects, buckets)
-
-_WRITE_REGISTRARS = tuple(module.register_writes for module in _MODULES)
-
 _writes_registered = False
 
 
@@ -27,8 +23,8 @@ def register_writes() -> None:
     global _writes_registered
     if _writes_registered:
         return
-    for registrar in _WRITE_REGISTRARS:
-        registrar()
+    objects.register_writes()
+    buckets.register_writes()
     _writes_registered = True
 
 

@@ -129,10 +129,19 @@ def test_immutable_version_tag_gate_between_login_and_build() -> None:
     gate = RELEASE[login_at:build_at]
     assert "${{ steps.meta.outputs.version }}" in gate
     assert "${{ steps.meta.outputs.image }}" in gate
+    assert "id: tag_gate" in gate
+    assert 'echo "publish=false" >> "$GITHUB_OUTPUT"' in gate
+    assert 'echo "publish=true" >> "$GITHUB_OUTPUT"' in gate
     assert "::error::" in gate
     assert "exit 1" in gate
     # The floating :latest tag is retained by design.
     assert ":latest" in RELEASE
+
+
+def test_build_push_is_gated_on_tag_gate_output() -> None:
+    build_at = RELEASE.index("docker/build-push-action@")
+    build_step = RELEASE[build_at : RELEASE.index("with:", build_at)]
+    assert "if: steps.tag_gate.outputs.publish == 'true'" in build_step
 
 
 def test_immutable_version_tag_gate_fails_closed() -> None:
@@ -146,13 +155,18 @@ def test_immutable_version_tag_gate_fails_closed() -> None:
     else_at = gate.index("else")
     already_at = gate.index("already exists")
     assert inspect_at < already_at < elif_at
-    # Success-branch isolation: exit 1 occurs between the already-exists
-    # text and the elif grep, so the exists branch cannot fall through.
-    success_branch = gate[already_at:elif_at]
-    assert "exit 1" in success_branch
-    assert already_at < gate.index("exit 1", already_at) < elif_at
+    # Success => tag exists: graceful skip (publish=false), no error/exit 1,
+    # and the branch cannot fall through into the not-found branch.
+    success_branch = gate[inspect_at:elif_at]
+    assert 'echo "publish=false" >> "$GITHUB_OUTPUT"' in success_branch
+    assert "skipping image publish" in success_branch
+    assert "exit 1" not in success_branch
+    assert "::error::" not in success_branch
+    # Only recognised not-found evidence proceeds and sets publish=true.
     assert re.search(r"grep -Eiq 'not found\|manifest unknown\|404'", gate)
     assert elif_at < else_at
+    elif_branch = gate[elif_at:else_at]
+    assert 'echo "publish=true" >> "$GITHUB_OUTPUT"' in elif_branch
     else_branch = gate[else_at:]
     assert "could not verify tag absence" in else_branch
     assert 'cat "$err_file"' in else_branch
@@ -188,7 +202,7 @@ esac
 """
 
 
-def _run_gate(tmp_path: Path, mode: str) -> subprocess.CompletedProcess[str]:
+def _run_gate(tmp_path: Path, mode: str) -> tuple[subprocess.CompletedProcess[str], str]:
     stub_dir = tmp_path / "stubbin"
     stub_dir.mkdir(exist_ok=True)
     stub = stub_dir / "docker"
@@ -196,14 +210,17 @@ def _run_gate(tmp_path: Path, mode: str) -> subprocess.CompletedProcess[str]:
     stub.chmod(0o755)
     script_path = tmp_path / "gate.sh"
     script_path.write_text(_gate_script(), encoding="utf-8")
+    github_output = tmp_path / "github_output"
+    github_output.write_text("", encoding="utf-8")
     env = {
         **os.environ,
         "STUB_MODE": mode,
+        "GITHUB_OUTPUT": str(github_output),
         "PATH": f"{stub_dir}{os.pathsep}{os.environ.get('PATH', '')}",
     }
     bash = shutil.which("bash")
     assert bash is not None
-    return subprocess.run(
+    result = subprocess.run(
         [bash, str(script_path)],
         capture_output=True,
         text=True,
@@ -211,6 +228,7 @@ def _run_gate(tmp_path: Path, mode: str) -> subprocess.CompletedProcess[str]:
         timeout=30,
         check=False,
     )
+    return result, github_output.read_text(encoding="utf-8")
 
 
 @pytest.mark.skipif(
@@ -219,20 +237,23 @@ def _run_gate(tmp_path: Path, mode: str) -> subprocess.CompletedProcess[str]:
 )
 @pytest.mark.parametrize("mode", ["notfound", "manifest", "http404"])
 def test_gate_proceeds_only_on_recognised_not_found(tmp_path: Path, mode: str) -> None:
-    result = _run_gate(tmp_path, mode)
+    result, output = _run_gate(tmp_path, mode)
     assert result.returncode == 0, result.stdout + result.stderr
     assert "not found; proceeding" in result.stdout
+    assert output.splitlines() == ["publish=true"]
 
 
 @pytest.mark.skipif(
     os.name != "posix" or shutil.which("bash") is None,
     reason="gate exercise needs bash on a POSIX host (runs in ubuntu CI)",
 )
-def test_gate_refuses_existing_tag(tmp_path: Path) -> None:
-    result = _run_gate(tmp_path, "exists")
-    assert result.returncode == 1
-    assert "::error::" in result.stdout
+def test_gate_skips_publish_when_tag_exists(tmp_path: Path) -> None:
+    result, output = _run_gate(tmp_path, "exists")
+    assert result.returncode == 0
+    assert "::error::" not in result.stdout
     assert "already exists" in result.stdout
+    assert "skipping image publish" in result.stdout
+    assert output.splitlines() == ["publish=false"]
 
 
 @pytest.mark.skipif(
@@ -240,7 +261,8 @@ def test_gate_refuses_existing_tag(tmp_path: Path) -> None:
     reason="gate exercise needs bash on a POSIX host (runs in ubuntu CI)",
 )
 def test_gate_fails_closed_on_unrecognised_error(tmp_path: Path) -> None:
-    result = _run_gate(tmp_path, "unauthorized")
+    result, output = _run_gate(tmp_path, "unauthorized")
     assert result.returncode == 1
     assert "could not verify tag absence" in result.stdout
     assert "unauthorized" in result.stdout
+    assert output == ""

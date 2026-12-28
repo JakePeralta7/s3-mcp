@@ -100,8 +100,10 @@ A generic MCP server (stdio) for any S3-compatible endpoint (RustFS, MinIO, Clou
   updates.
 - `.github/workflows/release.yml`: every push to main runs pytest, then builds
   and pushes `ghcr.io/<lowercased repo>:<pyproject version>` plus `:latest`.
-  Releasing = bump `version` in pyproject.toml and push to main. Git tags are
-  NOT used for releases and trigger nothing.
+  An existing immutable version tag skips the image publish (graceful no-op);
+  registry inspect errors still fail closed. Releasing = bump `version` in
+  pyproject.toml and push to main. Git tags are NOT used for releases and
+  trigger nothing.
 - Docker image uses `python:3.12-slim-trixie` (Debian 13) base with uv pinned
   by SHA256 for reproducible builds.
 - CI runs on Python 3.12 and 3.13 with lint (ruff), format (ruff), and type

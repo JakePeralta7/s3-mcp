@@ -55,17 +55,22 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Refuse to overwrite an immutable version tag
+        id: tag_gate
         run: |
           image="${{ env.REGISTRY }}/${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.version }}"
           # Fail closed: only a recognised not-found from the registry
           # (buildx "not found", registry MANIFEST_UNKNOWN, or HTTP 404)
-          # proves the version tag is absent; any other inspect failure
-          # (auth, network, registry 5xx) aborts instead of risking overwrite.
+          # proves the version tag is absent and allows publish=true; any
+          # other inspect failure (auth, network, registry 5xx) aborts
+          # instead of risking overwrite. An existing version tag is an
+          # intentional no-op skip (publish=false) so docs-only/refactor
+          # pushes to main without a version bump stay green.
           err_file=$(mktemp)
           if docker buildx imagetools inspect "$image" >/dev/null 2>"$err_file"; then
-            echo "::error::GHCR tag $image already exists; version tags are immutable - bump the version in pyproject.toml and re-run"
-            exit 1
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::GHCR tag $image already exists; version tags are immutable - skipping image publish (bump the version in pyproject.toml to publish a new release)"
           elif grep -Eiq 'not found|manifest unknown|404' "$err_file"; then
+            echo "publish=true" >> "$GITHUB_OUTPUT"
             echo "GHCR tag $image not found; proceeding"
           else
             echo "::error::could not verify tag absence for $image; docker buildx imagetools inspect failed:"
@@ -74,6 +79,7 @@ jobs:
           fi
 
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        if: steps.tag_gate.outputs.publish == 'true'
         with:
           context: .
           push: true
